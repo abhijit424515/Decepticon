@@ -156,6 +156,13 @@ class KGStore:
 
     @classmethod
     def from_env(cls) -> KGStore:
+        backend = os.environ.get("DECEPTICON_KG_BACKEND", "neo4j").strip().lower()
+        if backend == "falkordb":
+            from decepticon.middleware.kg_internal.falkordb_driver import shim_from_env
+
+            graph = os.environ.get("DECEPTICON_FALKORDB_GRAPH", "").strip() or "decepticon"
+            config = KGStoreConfig(uri="falkordb", user="falkordb", password="", database=graph)
+            return cls(config, driver=shim_from_env(database=graph))
         return cls(KGStoreConfig.from_env())
 
     def close(self) -> None:

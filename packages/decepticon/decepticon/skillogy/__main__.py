@@ -51,7 +51,15 @@ def _setup_logging() -> None:
     logging.getLogger("neo4j.notifications").setLevel(logging.WARNING)
 
 
+def _use_falkordb() -> bool:
+    return os.environ.get("SKILLOGY_BACKEND", "neo4j").strip().lower() == "falkordb"
+
+
 def _build_backend() -> Neo4jBackend:
+    if _use_falkordb():
+        from decepticon.skillogy.server.falkordb_backend import FalkorDBBackend
+
+        return FalkorDBBackend.from_env()
     return Neo4jBackend(
         uri=os.environ.get("SKILLOGY_NEO4J_URI", "bolt://neo4j:7687"),
         user=os.environ.get("SKILLOGY_NEO4J_USER", "neo4j"),
@@ -65,7 +73,16 @@ def _reconcile_catalog(backend: Neo4jBackend) -> None:
     cypher_path = Path(os.environ.get("SKILLOGY_CYPHER_PATH", "/app/skills.cypher"))
     if not cypher_path.exists():
         raise FileNotFoundError(f"bundled skills.cypher not found at {cypher_path}")
-    release = CatalogRelease.from_cypher(cypher_path.read_text(encoding="utf-8"))
+    text = cypher_path.read_text(encoding="utf-8")
+    if _use_falkordb():
+        # FalkorDB lacks the Cypher CREATE CONSTRAINT DDL, interactive
+        # transactions and datetime() the transactional reconcile relies on.
+        # A single homelab instance has no replica race to guard, so the
+        # idempotent MERGE dump is applied directly on each boot.
+        count = backend.bulk_ingest_cypher(text)
+        log.info("ingested bundled Skillogy catalog into FalkorDB (%d statements)", count)
+        return
+    release = CatalogRelease.from_cypher(text)
     if not reconcile_bundled_catalog(backend, release):
         log.info("bundled Skillogy catalog %s already current", release.digest[:12])
 

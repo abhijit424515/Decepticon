@@ -102,6 +102,10 @@ dependencies = [
 # (decepticon/middleware/kg_internal/store.py), so the base install
 # imports and runs everything except the KG graph tools.
 neo4j = ["neo4j>=6,<7"]
+# FalkorDB KG backend (DECEPTICON_KG_BACKEND=falkordb / SKILLOGY_BACKEND=falkordb).
+# Redis-protocol graph client; the neo4j driver is still imported lazily by the
+# skillogy backend's shared helpers, so keep both extras for that path.
+falkordb = ["falkordb>=1.5,<2"]
 telemetry = [
     "opentelemetry-sdk>=1.27",
     "opentelemetry-exporter-otlp>=1.27",

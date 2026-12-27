@@ -36,6 +36,9 @@ RUN sed -i 's/^version = "[^"]*"/version = "'"$VERSION"'"/' \
         packages/decepticon-sdk/pyproject.toml
 
 RUN uv sync --no-dev --frozen --extra neo4j --extra mcp --extra openshell
+# FalkorDB KG backend (lean stack). Installed after the frozen sync so the
+# uv.lock stays untouched; the Redis-protocol client has no heavy deps.
+RUN uv pip install --python /app/.venv/bin/python "falkordb>=1.5,<2"
 COPY scripts/verify_json_backend.py scripts/verify_json_backend.py
 COPY scripts/render_langgraph_runtime_config.py scripts/render_langgraph_runtime_config.py
 COPY scripts/blue_autobot_graph.py scripts/blue_autobot_graph.py

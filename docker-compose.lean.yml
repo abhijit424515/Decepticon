@@ -37,40 +37,33 @@ services:
     restart: unless-stopped
     logging: *default-logging
 
-  neo4j:
-    image: neo4j:5.26.28-community
-    container_name: decepticon${DECEPTICON_STACK_NAME:+-${DECEPTICON_STACK_NAME}}-neo4j
-    mem_limit: 1g
+  # FalkorDB replaces Neo4j for the lean stack: a Redis-protocol graph DB
+  # (Valkey 9.2.2, graph module 6.4.0), no JVM, boots in seconds and idles in
+  # tens of MB. The KG middleware and Skillogy reach it through a neo4j-driver
+  # shim (DECEPTICON_KG_BACKEND=falkordb / SKILLOGY_BACKEND=falkordb).
+  # Digest pinned + validated 2026-12-27; override FALKORDB_IMAGE to move it.
+  falkordb:
+    image: ${FALKORDB_IMAGE:-falkordb/falkordb@sha256:581f33b16b77e4eaf07ad5c862c470d02bd53113b06aad9b8030620e730d8977}
+    container_name: decepticon${DECEPTICON_STACK_NAME:+-${DECEPTICON_STACK_NAME}}-falkordb
+    mem_limit: 512m
+    # Internal bridge network only; the host port is bound to 127.0.0.1. To
+    # require auth, set FALKORDB_REDIS_ARGS=--requirepass <pw> and the matching
+    # DECEPTICON_FALKORDB_PASSWORD / SKILLOGY_FALKORDB_PASSWORD below.
     environment:
-      NEO4J_AUTH: neo4j/${NEO4J_PASSWORD:-decepticon-graph}
-      NEO4J_server_memory_heap_initial__size: 64m
-      NEO4J_server_memory_heap_max__size: 256m
-      NEO4J_server_memory_pagecache_size: 64m
-      NEO4J_PLUGINS: '["apoc"]'
-      NEO4J_dbms_security_procedures_allowlist: >-
-        apoc.coll.*,apoc.text.*,apoc.path.*,apoc.create.*,
-        apoc.merge.*,apoc.refactor.*,apoc.periodic.iterate,
-        apoc.lock.*,apoc.case,apoc.do.case,apoc.do.when,apoc.when,
-        apoc.help,apoc.version,apoc.diff.*,apoc.label.*,
-        apoc.node.*,apoc.nodes.*,apoc.rel.*,apoc.util.*
-      NEO4J_server_config_strict__validation_enabled: "true"
-      NEO4J_server_http_listen__address: "0.0.0.0:7474"
-      NEO4J_dbms_security_http__access__control__allow__origin: ""
+      REDIS_ARGS: ${FALKORDB_REDIS_ARGS:-}
     volumes:
-      - neo4j_data:/data
-      - neo4j_logs:/logs
+      - falkordb_data:/var/lib/falkordb/data
     ports:
-      - "127.0.0.1:${NEO4J_HTTP_PORT:-7474}:7474"
-      - "127.0.0.1:${NEO4J_BOLT_PORT:-7687}:7687"
+      - "127.0.0.1:${FALKORDB_PORT:-6379}:6379"
     networks:
       - sandbox-net
       - decepticon-net
     healthcheck:
-      test: ["CMD-SHELL", "wget -q --spider http://localhost:7474 || exit 1"]
+      test: ["CMD-SHELL", "redis-cli ping | grep -q PONG || exit 1"]
       interval: 5s
       timeout: 5s
       retries: 12
-      start_period: 90s
+      start_period: 20s
     restart: unless-stopped
     logging: *default-logging
 
@@ -99,23 +92,22 @@ services:
     mem_limit: 4g
     environment:
       - SANDBOX_DAEMON=1
-      - NEO4J_URI=bolt://neo4j:7687
-      - NEO4J_USER=neo4j
-      - NEO4J_PASSWORD=${NEO4J_PASSWORD:-decepticon-graph}
       - GHIDRA_INSTALL_DIR=/opt/ghidra
       - GHIDRA_MCP_URL=http://127.0.0.1:8089
     volumes:
       - ${DECEPTICON_ENGAGEMENT_WORKSPACE:-${DECEPTICON_HOME:-~/.decepticon}/workspace}:/workspace
     pids_limit: 4096
     init: true
-    depends_on:
-      neo4j:
-        condition: service_healthy
     restart: unless-stopped
     logging: *default-logging
 
   langgraph:
-    image: ghcr.io/bittersecurity/decepticon-langgraph:${DECEPTICON_VERSION:-2.2.2}
+    build:
+      context: .
+      dockerfile: containers/langgraph.Dockerfile
+      args:
+        VERSION: ${DECEPTICON_VERSION:-2.2.2}
+    image: decepticon-langgraph:lean
     command:
       - sh
       - -c
@@ -141,9 +133,9 @@ services:
       - DECEPTICON_LLM__PROXY_URL=http://litellm:4000
       - DECEPTICON_LLM__PROXY_API_KEY=${LITELLM_MASTER_KEY:-sk-decepticon-master}
       - SANDBOX_URL=http://sandbox:9999
-      - DECEPTICON_NEO4J_URI=bolt://neo4j:7687
-      - DECEPTICON_NEO4J_USER=neo4j
-      - DECEPTICON_NEO4J_PASSWORD=${NEO4J_PASSWORD:-decepticon-graph}
+      - DECEPTICON_KG_BACKEND=falkordb
+      - DECEPTICON_FALKORDB_HOST=falkordb
+      - DECEPTICON_FALKORDB_PORT=6379
       - DECEPTICON_USE_SKILLOGY=${DECEPTICON_USE_SKILLOGY:-1}
       - DECEPTICON_SKILLOGY_URL=http://skillogy:9100
     volumes:
@@ -157,7 +149,7 @@ services:
         condition: service_healthy
       sandbox:
         condition: service_started
-      neo4j:
+      falkordb:
         condition: service_healthy
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:2024/ok')"]
@@ -174,10 +166,13 @@ services:
     logging: *default-logging
 
   skillogy:
-    image: ghcr.io/bittersecurity/decepticon-skillogy:${DECEPTICON_VERSION:-2.2.2}
+    build:
+      context: .
+      dockerfile: containers/skillogy.Dockerfile
+    image: decepticon-skillogy:lean
     container_name: decepticon${DECEPTICON_STACK_NAME:+-${DECEPTICON_STACK_NAME}}-skillogy
     depends_on:
-      neo4j:
+      falkordb:
         condition: service_healthy
       litellm:
         condition: service_healthy
@@ -185,9 +180,9 @@ services:
       - "127.0.0.1:${SKILLOGY_REST_PORT:-9100}:9100"
     environment:
       - SKILLOGY_REST_PORT=9100
-      - SKILLOGY_NEO4J_URI=bolt://neo4j:7687
-      - SKILLOGY_NEO4J_USER=neo4j
-      - SKILLOGY_NEO4J_PASSWORD=${NEO4J_PASSWORD:-decepticon-graph}
+      - SKILLOGY_BACKEND=falkordb
+      - SKILLOGY_FALKORDB_HOST=falkordb
+      - SKILLOGY_FALKORDB_PORT=6379
       - DECEPTICON_LLM__PROXY_URL=http://litellm:4000
       - DECEPTICON_LLM__PROXY_API_KEY=${LITELLM_MASTER_KEY:-sk-decepticon-master}
       - DECEPTICON_SKILLOGY_EMBED_MODEL=${DECEPTICON_SKILLOGY_EMBED_MODEL:-openai/text-embedding-3-small}
@@ -206,8 +201,7 @@ services:
 
 volumes:
   langgraph_data:
-  neo4j_data:
-  neo4j_logs:
+  falkordb_data:
 
 networks:
   decepticon-net:
