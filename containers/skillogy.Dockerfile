@@ -22,14 +22,6 @@ RUN apt-get update \
 COPY packages/decepticon/decepticon/skillogy ./decepticon/skillogy
 COPY packages/decepticon/decepticon/skill_audit ./decepticon/skill_audit
 
-# FalkorDB driver shim, shared with the KG middleware. This minimal image
-# omits the rest of decepticon/middleware, so copy only the dependency-free
-# shim module and stub the package __init__ chain it imports through.
-COPY packages/decepticon/decepticon/middleware/kg_internal/falkordb_driver.py \
-     ./decepticon/middleware/kg_internal/falkordb_driver.py
-RUN touch ./decepticon/middleware/__init__.py \
-          ./decepticon/middleware/kg_internal/__init__.py
-
 # CI-built graph dump. A digest marker prevents unchanged releases from
 # replaying thousands of MERGEs while persistent installs receive updates.
 COPY packages/decepticon/decepticon/skills/.graph/skills.cypher /app/skills.cypher
@@ -41,7 +33,6 @@ RUN pip install --no-cache-dir \
     "uvicorn[standard]==0.47.0" \
     "pydantic==2.13.4" \
     "neo4j==6.2.0" \
-    "falkordb>=1.5,<2" \
     "httpx==0.28.1"
 
 RUN groupadd -r skillogy && useradd -r -g skillogy -d /app -s /sbin/nologin skillogy \

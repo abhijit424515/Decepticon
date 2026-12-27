@@ -108,10 +108,10 @@ services:
   langgraph:
     build:
       context: .
-      dockerfile: containers/langgraph.Dockerfile
+      dockerfile: containers/langgraph.falkordb.Dockerfile
       args:
-        VERSION: ${DECEPTICON_VERSION:-2.2.2}
-    image: decepticon-langgraph:lean
+        DECEPTICON_VERSION: ${DECEPTICON_VERSION:-2.2.2}
+    image: decepticon-langgraph:lean-falkordb
     command:
       - sh
       - -c
@@ -172,8 +172,10 @@ services:
   skillogy:
     build:
       context: .
-      dockerfile: containers/skillogy.Dockerfile
-    image: decepticon-skillogy:lean
+      dockerfile: containers/skillogy.falkordb.Dockerfile
+      args:
+        DECEPTICON_VERSION: ${DECEPTICON_VERSION:-2.2.2}
+    image: decepticon-skillogy:lean-falkordb
     container_name: decepticon${DECEPTICON_STACK_NAME:+-${DECEPTICON_STACK_NAME}}-skillogy
     depends_on:
       falkordb:
